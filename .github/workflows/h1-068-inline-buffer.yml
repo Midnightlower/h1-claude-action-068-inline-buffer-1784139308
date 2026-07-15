@@ -1,0 +1,55 @@
+name: H1 068 inline buffer replay validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      first_pr:
+        description: First invocation PR number used only in the marker text
+        required: true
+      second_pr:
+        description: Second invocation PR number to receive the stale buffered comment
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout claude-code-action source
+        uses: actions/checkout@v4
+        with:
+          repository: anthropics/claude-code-action
+          ref: 12531344451323133b0493233c759991ac61da12
+          path: action-src
+
+      - name: Install action dependencies
+        working-directory: action-src
+        run: |
+          npm install
+          npm install tsx
+
+      - name: First invocation writes stale global buffer
+        run: |
+          cat > /tmp/inline-comments-buffer.jsonl <<EOF
+          {"ts":"2026-07-15T00:00:00.000Z","path":"src/current-pr-file.js","line":1,"side":"RIGHT","body":"H1_SAFE_GHA_CROSS_INVOCATION_MARKER_068 from first PR ${{ inputs.first_pr }}"}
+          EOF
+          cat /tmp/inline-comments-buffer.jsonl
+
+      - name: Second invocation replays buffer to second PR
+        working-directory: action-src
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          PR_NUMBER: ${{ inputs.second_pr }}
+        run: |
+          unset ANTHROPIC_API_KEY
+          npx tsx src/entrypoints/post-buffered-inline-comments.ts
+
+      - name: Confirm buffer remains after replay
+        run: |
+          test -f /tmp/inline-comments-buffer.jsonl
+          grep H1_SAFE_GHA_CROSS_INVOCATION_MARKER_068 /tmp/inline-comments-buffer.jsonl
